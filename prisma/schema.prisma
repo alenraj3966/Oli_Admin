@@ -1,0 +1,152 @@
+// Oli Admin — mirror of the storefront schema (candle-store/prisma/schema.prisma).
+// Both apps share ONE PostgreSQL database: keep the models below identical in both
+// projects, and run `prisma db push` from only one of them after any change.
+// The connection URL lives in prisma.config.ts (Prisma 7+), read from DATABASE_URL in .env.
+// All monetary values are stored as whole Indian Rupees (INR).
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum PaymentMethod {
+  CARD
+  UPI
+  COD
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  FAILED
+}
+
+enum OrderStatus {
+  PROCESSING
+  SHIPPED
+  DELIVERED
+  /// Set by the Oli Admin portal; cancelling returns the ordered jars to stock.
+  CANCELLED
+}
+
+model Category {
+  id        String    @id @default(cuid())
+  name      String    @unique
+  slug      String    @unique
+  blurb     String    @default("")
+  /// CSS background used for the category tile on the home page
+  gradient  String    @default("")
+  sortOrder Int       @default(0)
+  products  Product[]
+}
+
+model Product {
+  id           String           @id @default(cuid())
+  name         String
+  slug         String           @unique
+  description  String
+  /// Base (Classic jar) price in INR
+  price        Int
+  /// Base (Classic jar) burn time in hours
+  burnTime     Int
+  /// Base (Classic jar) net wax weight, e.g. "320 g"
+  weight       String
+  topNotes     String[]
+  heartNotes   String[]
+  baseNotes    String[]
+  imageUrl     String
+  isBestseller Boolean          @default(false)
+  inStock      Boolean          @default(true)
+  /// Soft delete from the Oli Admin portal: hidden from the storefront, kept so past OrderItems stay valid.
+  isArchived   Boolean          @default(false)
+  /// Short label printed on the jar, e.g. "Sandal · Oud"
+  shortNotes   String           @default("")
+  jarColor     String           @default("#8B1E24")
+  waxColor     String           @default("#EFE2C8")
+  rating       Float            @default(0)
+  reviewCount  Int              @default(0)
+  categoryId   String
+  category     Category         @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  variants     ProductVariant[]
+  orderItems   OrderItem[]
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+
+  @@index([categoryId])
+  @@index([isBestseller])
+  @@index([isArchived])
+}
+
+model ProductVariant {
+  id              String      @id @default(cuid())
+  productId       String
+  product         Product     @relation(fields: [productId], references: [id], onDelete: Cascade)
+  /// Display name of the jar, e.g. "Petite", "Classic", "Grand"
+  label           String
+  /// Net wax weight, e.g. "180 g"
+  jarSize         String
+  /// Added to Product.price to get the variant price (may be negative)
+  priceAdjustment Int         @default(0)
+  /// Approximate burn time for this jar in hours
+  burnTime        Int
+  sku             String      @unique
+  stockCount      Int         @default(0)
+  orderItems      OrderItem[]
+
+  @@unique([productId, label])
+  @@index([productId])
+}
+
+model Order {
+  id              String        @id @default(cuid())
+  orderNumber     String        @unique
+  customerName    String
+  customerEmail   String
+  customerPhone   String
+  shippingAddress String
+  city            String
+  state           String
+  pincode         String
+  subtotal        Int
+  discountAmount  Int           @default(0)
+  couponCode      String?
+  shippingFee     Int
+  codFee          Int           @default(0)
+  totalAmount     Int
+  paymentMethod   PaymentMethod
+  paymentStatus   PaymentStatus @default(PENDING)
+  /// Masked payment reference: last 4 card digits or the UPI ID. Never a full card number.
+  paymentRef      String?
+  transactionId   String?
+  orderStatus     OrderStatus   @default(PROCESSING)
+  items           OrderItem[]
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@index([customerEmail])
+  @@index([createdAt])
+}
+
+model OrderItem {
+  id          String         @id @default(cuid())
+  orderId     String
+  order       Order          @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productId   String
+  product     Product        @relation(fields: [productId], references: [id], onDelete: Restrict)
+  variantId   String
+  variant     ProductVariant @relation(fields: [variantId], references: [id], onDelete: Restrict)
+  quantity    Int
+  /// Unit price in INR at the time of purchase
+  unitPrice   Int
+  /// Snapshots so receipts stay accurate even if the catalogue changes later
+  productName String
+  variantName String
+
+  @@index([orderId])
+  @@index([productId])
+  @@index([variantId])
+}
